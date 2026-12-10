@@ -166,6 +166,37 @@ function printMess(o, l) {
   if (el) el.textContent = l;
 }
 
+// ================= MEZON CAPTCHA (CONTACT FORM) =================
+async function getCaptchaToken(slot) {
+  if (!slot) return null;
+  const config = window.APP_CONFIG && window.APP_CONFIG.mezonCaptcha;
+  if (!config || !config.siteKey) {
+    console.warn("Mezon Captcha: siteKey is not set, submitting without captcha.");
+    return null;
+  }
+  if (!window.MezonCaptcha) throw new Error("captcha_sdk_unavailable");
+
+  slot.innerHTML = "";
+  const client = new window.MezonCaptcha.Client({
+    baseUrl: config.baseUrl,
+    siteKey: config.siteKey,
+    theme: "light",
+    locale: document.documentElement.lang || "en",
+  });
+  const { passToken } = await client.execute({
+    action: config.action,
+    container: slot,
+  });
+  return passToken;
+}
+
+function captchaErrorMessage(err) {
+  if (err && err.status === 429) {
+    return "Too many attempts. Please wait a moment and try again.";
+  }
+  return "We couldn't verify that you're human. Please try again.";
+}
+
 document.addEventListener("DOMContentLoaded", function () {
   const formEl = document.querySelector(".form");
   if (!formEl) return;
@@ -175,7 +206,7 @@ document.addEventListener("DOMContentLoaded", function () {
     this.value = this.value.replace(/[^\d\s+()]/g, '');
   });
 
-  formEl.addEventListener("submit", (event) => {
+  formEl.addEventListener("submit", async (event) => {
     event.preventDefault();
 
     const sanitizeSingleLine = (str) =>
@@ -204,10 +235,28 @@ document.addEventListener("DOMContentLoaded", function () {
       content: `Name: ${fullName}\n Phone: ${phone}\n Content: ${content}`,
     };
     const submitButton = formEl.querySelector('button[type="submit"]');
-    const loadingButton = formEl.querySelector('button[type="button"]');
+    const loadingButton = formEl.querySelector(':scope > button[type="button"]');
 
     if (submitButton) submitButton.classList.add("d-none");
     if (loadingButton) loadingButton.classList.remove("d-none");
+
+    const restoreForm = () => {
+      Array.from(formEl.elements).forEach((el) => (el.disabled = false));
+      if (submitButton) submitButton.classList.remove("d-none");
+      if (loadingButton) loadingButton.classList.add("d-none");
+    };
+
+    const captchaSlot = formEl.querySelector(".captcha-slot");
+    try {
+      const captchaToken = await getCaptchaToken(captchaSlot);
+      if (captchaToken) payload.captchaToken = captchaToken;
+    } catch (err) {
+      console.error("Mezon Captcha failed:", err);
+      if (captchaSlot) captchaSlot.innerHTML = "";
+      printMess("nameError", captchaErrorMessage(err));
+      restoreForm();
+      return;
+    }
 
     fetch("https://email.ncc.asia/ncc-site-api-sendmail", {
       method: "POST",
@@ -234,9 +283,7 @@ document.addEventListener("DOMContentLoaded", function () {
       })
       .finally(() => {
         formEl.reset();
-        Array.from(formEl.elements).forEach((el) => (el.disabled = false));
-        if (submitButton) submitButton.classList.remove("d-none");
-        if (loadingButton) loadingButton.classList.add("d-none");
+        restoreForm();
       });
   })
 });
